@@ -1,36 +1,92 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"syscall"
 )
 
 type PluginConfig struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
-	Args any    `json:"args"`
+	Name string        `json:"name"`
+	Path string        `json:"path"`
+	Args []interface{} `json:"args"`
 }
 type ConfigJson struct {
 	Plugins []PluginConfig `json:"plugins"`
 }
 
-func StartPlugin(ctx context.Context, cfg PluginConfig) error {
+func PipeOut(name, prefix string, r io.Reader) {
+	scanner := bufio.NewScanner(r)
+	for scanner.Scan() {
+		fmt.Printf("%s | %s -> %s\n", name, prefix, scanner.Text())
+	}
+}
+
+func StartPlugin(ctx context.Context, wg *sync.WaitGroup, cfg PluginConfig) error {
+	dir, _ := os.Getwd()
+	cmd := filepath.Join(dir, cfg.Path)
+	proc := exec.Command(cmd)
+	stdOut, err := proc.StdoutPipe()
+	stderr, err := proc.StderrPipe()
+	if err != nil {
+		fmt.Println("Could not connect to process std out / std err")
+		fmt.Println(err.Error())
+	} else {
+		go PipeOut(cfg.Name, "STD OUT", stdOut)
+		go PipeOut(cfg.Name, "STD ERR", stderr)
+	}
+	err = proc.Start()
+	if err != nil {
+		return err
+	}
+	wg.Add(1)
+	done := make(chan error, 1)
+
+	go func() {
+		done <- proc.Wait()
+	}()
+
+	go func() {
+		defer wg.Done()
+		select {
+		case <-ctx.Done():
+			err := proc.Process.Signal(syscall.SIGTERM)
+			if err != nil {
+				fmt.Printf("Error sending signal to process! Error %s\n", err.Error())
+				fmt.Println("Attempting to kill process!")
+				err = proc.Process.Kill()
+				if err != nil {
+					fmt.Printf("Error killing process! Error %s\n", err.Error())
+				}
+			}
+			if err = <-done; err != nil {
+				fmt.Println("Process exited:", err)
+			}
+		case err := <-done:
+			if err != nil {
+				fmt.Printf("Error killing process! Error %s\n", err.Error())
+			} else {
+				fmt.Println("Process exited successfully, exiting")
+			}
+		}
+	}()
 	return nil
 }
 
 func StartPlugins(ctx context.Context, cfg ConfigJson) *sync.WaitGroup {
 	wg := sync.WaitGroup{}
 	for _, plg := range cfg.Plugins {
-		err := StartPlugin(ctx, plg)
-		if err == nil {
-			wg.Add(1)
-		} else {
-			fmt.Sprintf("Could not start plugin %s! Error: %s\n", plg.Name, err.Error())
+		err := StartPlugin(ctx, &wg, plg)
+		if err != nil {
+			fmt.Printf("Could not start plugin %s! Error: %s\n", plg.Name, err.Error())
 		}
 	}
 	return &wg
@@ -73,7 +129,7 @@ forLoop:
 		select {
 		case <-interrupt:
 			cancel()
-			fmt.Println("Interrupt detected, calling cancel!")
+			fmt.Println("\nInterrupt detected, calling cancel!")
 			break forLoop
 		}
 	}

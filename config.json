@@ -1,0 +1,12 @@
+{ "plugins": [
+  {
+    "name": "plugin-1",
+    "path": "plugin",
+    "args": []
+  },
+  {
+    "name": "plugin-2",
+    "path": "plugin",
+    "args": []
+  }
+] }
