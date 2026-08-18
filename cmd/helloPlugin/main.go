@@ -3,9 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
-	"os/signal"
-	"syscall"
+	"github.com/ahauter/processPlugins/plugins"
 	"time"
 )
 
@@ -23,16 +21,6 @@ func runForever(ctx context.Context) {
 	}
 }
 func main() {
-	cancel := make(chan os.Signal, 1)
-	signal.Ignore(syscall.SIGINT)
-	signal.Notify(cancel, syscall.SIGTERM)
-	ctx, can := context.WithCancel(context.Background())
-
-	go runForever(ctx)
-	select {
-	case <-cancel:
-		fmt.Println("Shutdown complete!")
-		can()
-	}
+	plugins.RunPlugin(runForever)
 	return
 }
